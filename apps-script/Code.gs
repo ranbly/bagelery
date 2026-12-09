@@ -12,6 +12,9 @@ const STATUS_CANCELLED = '취소';
 const STATUSES = ['접수', '확정', STATUS_CANCELLED];
 const QUESTION_TYPES = ['단답', '장문', '선택', '복수선택'];
 const MAX_TEXT = 500;
+const LOCK_LABEL = ' (수정금지)';
+const LOCK_COLOR = '#d93025';
+const GUARD_PREFIX = '베이글리 수정금지: ';
 
 const DEFAULT_SETTINGS = [
   ['가게 이름', '베이글리'],
@@ -131,8 +134,43 @@ function setup() {
   }
 
   renameSetting_(settings, '한 번에 예약 가능한 수량', '1인당 최대 수량');
+  applyGuards_(settings, dates, cakes, questions, reservations);
   refreshCounts_();
   SpreadsheetApp.flush();
+}
+
+// 빨간 글씨는 손대면 예약이 깨지는 칸이다. 경고만 띄우는 보호를 걸어서 실수로 고치려 하면 확인 창이 뜬다.
+function applyGuards_(settings, dates, cakes, questions, reservations) {
+  [settings, dates, cakes, questions, reservations].forEach(function (sheet) {
+    sheet.getProtections(SpreadsheetApp.ProtectionType.RANGE).forEach(function (p) {
+      if (String(p.getDescription()).indexOf(GUARD_PREFIX) === 0) p.remove();
+    });
+  });
+  const guard = function (range, reason) {
+    range.setFontColor(LOCK_COLOR);
+    range.protect().setDescription(GUARD_PREFIX + reason).setWarningOnly(true);
+  };
+  const label = function (cell) {
+    const text = String(cell.getValue()).trim();
+    if (text && text.indexOf(LOCK_LABEL.trim()) === -1) cell.setValue(text + LOCK_LABEL);
+  };
+
+  label(settings.getRange('A1'));
+  guard(settings.getRange('A:A'), '항목 이름을 바꾸면 그 설정을 읽지 못합니다. 값 칸만 고칩니다.');
+
+  label(dates.getRange('D1'));
+  label(dates.getRange('E1'));
+  guard(dates.getRange('1:1'), '제목 줄입니다. 열 순서를 바꾸거나 열을 지우지 않습니다.');
+  guard(dates.getRange('D:E'), '스크립트가 계산해서 적는 칸입니다.');
+  dates.getRange('D2:E').setBackground('#fdecea');
+
+  guard(cakes.getRange('1:1'), '제목 줄입니다. 열 순서를 바꾸거나 열을 지우지 않습니다.');
+  guard(questions.getRange('1:1'), '제목 줄입니다. 열 순서를 바꾸거나 열을 지우지 않습니다.');
+
+  label(reservations.getRange('A1'));
+  label(reservations.getRange('B1'));
+  guard(reservations.getRange('1:1'), '제목 줄입니다. 열 이름과 순서를 바꾸지 않습니다. 앞의 일곱 열은 지우지 않습니다.');
+  guard(reservations.getRange('A:B'), '접수시각과 예약번호는 자동으로 적힙니다.');
 }
 
 function onEdit(e) {
@@ -402,11 +440,13 @@ function countByPhone_(phoneDigits) {
 
 function ensureAnswerColumns_(sheet, labels) {
   const lastCol = Math.max(sheet.getLastColumn(), RES_HEADERS.length);
-  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) {
+    return String(h).replace(LOCK_LABEL.trim(), '').trim();
+  });
   labels.forEach(function (label) {
     if (headers.indexOf(label) === -1) {
       headers.push(label);
-      sheet.getRange(1, headers.length).setValue(label).setFontWeight('bold').setBackground('#efe6d8');
+      sheet.getRange(1, headers.length).setValue(label).setFontWeight('bold').setBackground('#efe6d8').setFontColor(LOCK_COLOR);
     }
   });
   return headers;
