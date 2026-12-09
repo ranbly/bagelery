@@ -132,6 +132,9 @@
   .cake-name { display: block; font-weight: 700; font-size: 16px; word-break: keep-all; }
   .cake-price { display: block; font-size: 14px; font-weight: 600; color: var(--green); }
   .cake-desc { display: block; font-size: 13px; color: var(--muted); }
+  .cake-left { display: inline-block; margin-top: 4px; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #e7f3ec; color: var(--green); }
+  .cake-left.sold { background: var(--red); color: #fff; }
+  .cake.soldout .cake-name { color: #a39b91; text-decoration: line-through; }
   .cake .stepper { flex: none; }
   .cake.picked .stepper { background: var(--yellow); }
   .cake-total { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-top: 16px; }
@@ -215,7 +218,7 @@
 
       <div class="card">
         <h2 class="card-title" id="cakesTitle"><span class="step" aria-hidden="true">02</span>케이크 선택</h2>
-        <div id="cakes" role="group" aria-labelledby="cakesTitle"></div>
+        <div id="cakes" role="group" aria-labelledby="cakesTitle" aria-live="polite"></div>
         <div class="cake-total">
           <strong id="cakeTotal" aria-live="polite">총 0개</strong>
           <span id="cakeLimit"></span>
@@ -281,9 +284,15 @@
     maxPerPerson: 3,
     showRemaining: true,
     dates: [
-      { date: '2026-12-24', remaining: 0, closed: true },
-      { date: '2026-12-25', remaining: 7, closed: false },
-      { date: '2026-12-26', remaining: 20, closed: false },
+      { date: '2026-12-24', remaining: 0, closed: true, cakes: [] },
+      { date: '2026-12-25', remaining: 7, closed: false, cakes: [
+        { name: '딸기 생크림 케이크', remaining: 0 },
+        { name: '초코 케이크', remaining: 7 },
+      ] },
+      { date: '2026-12-26', remaining: 20, closed: false, cakes: [
+        { name: '딸기 생크림 케이크', remaining: 10 },
+        { name: '초코 케이크', remaining: 10 },
+      ] },
     ],
     cakes: [
       { name: '딸기 생크림 케이크', price: 0, desc: '' },
@@ -330,7 +339,7 @@
       const input = el('input', { type: 'radio', name: 'date', value: d.date });
       if (d.closed) input.disabled = true;
       else if (previous && previous.date === d.date) input.checked = true;
-      input.addEventListener('change', updateCakes);
+      input.addEventListener('change', renderCakes);
       const stateText = d.closed ? 'SOLD OUT' : (state.config.showRemaining ? d.remaining + '개 남음' : '예약 가능');
       const p = d.date.split('-').map(Number);
       const dow = WEEKDAYS[new Date(p[0], p[1] - 1, p[2]).getDay()] + '요일';
@@ -380,62 +389,89 @@
   }
 
   function totalQty() {
-    return state.config.cakes.reduce(function (sum, c) { return sum + (state.items[c.name] || 0); }, 0);
+    return Object.keys(state.items).reduce(function (sum, k) { return sum + state.items[k]; }, 0);
   }
 
-  function maxTotal() {
-    const d = selectedDate();
-    const cap = state.config.maxPerPerson;
-    return d ? Math.min(cap, d.remaining) : cap;
+  function cakeMeta(name) {
+    return state.config.cakes.filter(function (c) { return c.name === name; })[0] || { name: name, price: 0, desc: '' };
   }
 
+  // 날짜마다 파는 케이크와 남은 수량이 달라서, 날짜를 바꿀 때마다 다시 그린다.
   function renderCakes() {
     const box = $('cakes');
+    const day = selectedDate();
     box.textContent = '';
-    state.config.cakes.forEach(function (c) {
+
+    const kept = {};
+    (day ? day.cakes : []).forEach(function (c) {
+      const n = Math.min(state.items[c.name] || 0, c.remaining);
+      if (n > 0) kept[c.name] = n;
+    });
+    state.items = kept;
+
+    if (!day) {
+      box.appendChild(el('p', { class: 'help', text: '픽업 날짜를 먼저 골라 주세요.' }));
+      updateCakes();
+      return;
+    }
+
+    day.cakes.forEach(function (c) {
+      const meta = cakeMeta(c.name);
+      const soldOut = c.remaining <= 0;
       const minus = el('button', { type: 'button', 'aria-label': c.name + ' 수량 줄이기', text: '−' });
       const plus = el('button', { type: 'button', 'aria-label': c.name + ' 수량 늘리기', text: '+' });
       const change = function (delta) {
-        state.items[c.name] = Math.max(0, (state.items[c.name] || 0) + delta);
+        const n = Math.max(0, (state.items[c.name] || 0) + delta);
+        if (n > 0) state.items[c.name] = n;
+        else delete state.items[c.name];
         updateCakes();
       };
       minus.addEventListener('click', function () { change(-1); });
       plus.addEventListener('click', function () { change(1); });
 
       const info = el('div', { class: 'cake-info' }, [el('span', { class: 'cake-name', text: c.name })]);
-      if (c.price) info.appendChild(el('span', { class: 'cake-price', text: c.price.toLocaleString('ko-KR') + '원' }));
-      if (c.desc) info.appendChild(el('span', { class: 'cake-desc', text: c.desc }));
-      box.appendChild(el('div', { class: 'cake' }, [
+      if (meta.price) info.appendChild(el('span', { class: 'cake-price', text: meta.price.toLocaleString('ko-KR') + '원' }));
+      if (meta.desc) info.appendChild(el('span', { class: 'cake-desc', text: meta.desc }));
+      if (soldOut) info.appendChild(el('span', { class: 'cake-left sold', text: '품절' }));
+      else if (state.config.showRemaining) info.appendChild(el('span', { class: 'cake-left', text: c.remaining + '개 남음' }));
+
+      box.appendChild(el('div', { class: 'cake' + (soldOut ? ' soldout' : '') }, [
         info,
         el('div', { class: 'stepper', role: 'group', 'aria-label': c.name + ' 수량' }, [minus, el('output', { text: '0' }), plus]),
       ]));
     });
+    updateCakes();
   }
 
   function updateCakes() {
+    const day = selectedDate();
     const total = totalQty();
-    const max = maxTotal();
+    const cap = state.config.maxPerPerson;
     let price = 0;
-    state.config.cakes.forEach(function (c, i) {
+    (day ? day.cakes : []).forEach(function (c, i) {
       const n = state.items[c.name] || 0;
       const row = $('cakes').children[i];
       const buttons = row.querySelectorAll('button');
       row.classList.toggle('picked', n > 0);
       row.querySelector('output').textContent = n;
       buttons[0].disabled = n <= 0;
-      buttons[1].disabled = total >= max;
-      price += n * c.price;
+      buttons[1].disabled = n >= c.remaining || total >= cap;
+      price += n * cakeMeta(c.name).price;
     });
     $('cakeTotal').textContent = '총 ' + total + '개' + (price ? ' · ' + price.toLocaleString('ko-KR') + '원' : '');
-    const d = selectedDate();
-    const cap = state.config.maxPerPerson;
-    $('cakeLimit').textContent = d && d.remaining < cap && state.config.showRemaining
-      ? '이 날짜는 ' + d.remaining + '개 남았습니다.'
-      : '1인당 ' + cap + '개까지 예약할 수 있습니다.';
+    $('cakeLimit').textContent = '1인당 ' + cap + '개까지 예약할 수 있습니다.';
+  }
+
+  // 예전 버전 웹 앱은 날짜별 케이크 목록을 내려주지 않는다. 다시 배포하기 전에도 페이지가 열리게 채워 준다.
+  function normalize(config) {
+    config.dates.forEach(function (d) {
+      if (!d.cakes) d.cakes = config.cakes.map(function (c) { return { name: c.name, remaining: d.remaining }; });
+    });
+    return config;
   }
 
   function render(config) {
-    state.config = config;
+    state.config = normalize(config);
     $('shopName').textContent = config.shopName;
     $('title').textContent = config.title;
     $('notice').textContent = config.notice;
@@ -456,7 +492,6 @@
     $('form').hidden = false;
     renderDates();
     renderCakes();
-    updateCakes();
   }
 
   function collectAnswers() {
@@ -487,16 +522,10 @@
   function validate() {
     const date = selectedDate();
     if (!date) return { error: '픽업 날짜를 골라 주세요.', node: document.querySelector('input[name="date"]:not(:disabled)') };
-    const total = totalQty();
-    const firstPlus = document.querySelector('#cakes .stepper button:last-child');
-    if (total < 1) return { error: '케이크를 1개 이상 골라 주세요.', node: firstPlus };
-    if (total > maxTotal()) {
-      return { error: '선택한 날짜에는 ' + maxTotal() + '개까지 예약할 수 있습니다. 수량을 줄여 주세요.', node: firstPlus };
-    }
+    const firstPlus = document.querySelector('#cakes .stepper button:last-child:not(:disabled)');
+    if (totalQty() < 1) return { error: '케이크를 1개 이상 골라 주세요.', node: firstPlus };
     const items = {};
-    state.config.cakes.forEach(function (c) {
-      if (state.items[c.name]) items[c.name] = state.items[c.name];
-    });
+    Object.keys(state.items).forEach(function (k) { items[k] = state.items[k]; });
     const name = $('name').value.trim();
     if (!name) return { error: '이름을 입력해 주세요.', node: $('name') };
     const phone = $('phone').value.replace(/[^0-9]/g, '');
@@ -573,9 +602,9 @@
     submitReservation(result.payload).then(function (res) {
       if (res.ok) return showDone(res, result.payload);
       if (res.config) {
-        state.config = res.config;
+        state.config = normalize(res.config);
         renderDates();
-        updateCakes();
+        renderCakes();
       }
       showError(res.error || '예약하지 못했습니다. 다시 시도해 주세요.');
     }).catch(function () {
