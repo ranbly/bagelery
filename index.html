@@ -360,6 +360,7 @@
     const box = $('questions');
     box.textContent = '';
     state.config.questions.forEach(function (q, i) {
+      if (q.auto) return;
       const id = 'q' + i;
       const reqMark = q.required ? [el('span', { class: 'req', text: '필수' })] : [];
       const help = q.help ? [el('p', { class: 'help', id: id + 'help', text: q.help })] : [];
@@ -385,7 +386,7 @@
       }
       box.appendChild(field);
     });
-    $('questionsCard').hidden = state.config.questions.length === 0;
+    $('questionsCard').hidden = state.config.questions.every(function (q) { return q.auto; });
   }
 
   function totalQty() {
@@ -467,6 +468,10 @@
     config.dates.forEach(function (d) {
       if (!d.cakes) d.cakes = config.cakes.map(function (c) { return { name: c.name, remaining: d.remaining }; });
     });
+    // 케이크는 위에서 수량으로 고르므로, 시트에 남아 있는 케이크 질문은 숨기고 고른 내용으로 대신 채운다.
+    config.questions.forEach(function (q) {
+      q.auto = config.cakes.length > 0 && q.label.replace(/\s/g, '') === '케이크종류';
+    });
     return config;
   }
 
@@ -498,6 +503,11 @@
     const answers = {};
     let missing = null;
     state.config.questions.forEach(function (q, i) {
+      if (q.auto) {
+        answers[q.label] = Object.keys(state.items).filter(function (k) { return state.items[k] > 0; })
+          .map(function (k) { return k + ' ' + state.items[k] + '개'; }).join(', ');
+        return;
+      }
       const nodes = document.getElementsByName('q' + i);
       let value;
       if (q.type === '복수선택' && q.options.length) {
