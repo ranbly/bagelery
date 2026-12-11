@@ -24,6 +24,9 @@ jobs:
           mkdir _site
           cp index.html config.js _site/
           cp -R assets _site/assets
+          # 브라우저가 예전 config.js 를 붙잡고 있으면 예전 웹 앱 주소로 조회한다. 배포마다 주소를 바꿔 새로 받게 한다.
+          sed -i "s|src=\"config.js\"|src=\"config.js?v=${GITHUB_SHA::8}\"|" _site/index.html
+          grep -q "config.js?v=" _site/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
